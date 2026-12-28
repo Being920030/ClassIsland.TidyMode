@@ -4,9 +4,10 @@ description: 让岛上只剩日期、时间和课程表。打开后主界面上�
 entranceAssembly: ClassIsland.TidyMode.dll
 apiVersion: 2.1.0.0
 author: Being
-version: 1.0.0.2
+version: 1.0.0.0
 icon: icon.png
 readme: README.md
 url: https://github.com/Being920030/ClassIsland.TidyMode
+
 
 
