@@ -1,5 +1,7 @@
 # 整洁模式
 
+> 下载安装：到 [Releases](https://github.com/Being920030/ClassIsland.TidyMode/releases/latest) 下 ClassIsland.TidyMode.cipx，在 ClassIsland 插件页导入。
+
 让 ClassIsland 的岛上只留**日期、时间、课程表**。
 
 学校大屏上真正每天要看的就是这三样，其余组件（天气、倒计时、喊话、预警）平时占位置，看着乱。这个插件把「只看这三样」做成一个可以随时切换的模式。
@@ -36,3 +38,4 @@
 - 不改动 ClassIsland 本体，不需要打补丁。
 
 作者：Being
+
