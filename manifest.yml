@@ -1,0 +1,12 @@
+id: com.classisland.tidymode
+name: 整洁模式
+description: 让岛上只剩日期、时间和课程表。打开后主界面上的其他组件就地收起，上课、下课、课前准备的提醒和音效一起不弹，不改动你的组件布局，关掉立刻全部回来。
+entranceAssembly: ClassIsland.TidyMode.dll
+apiVersion: 2.1.0.0
+author: Being
+version: 1.0.0.2
+icon: icon.png
+readme: README.md
+url: https://github.com/Being920030/ClassIsland.TidyMode
+
+
