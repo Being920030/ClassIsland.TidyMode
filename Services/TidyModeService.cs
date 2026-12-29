@@ -48,11 +48,16 @@ public sealed class TidyModeService : IHostedService
 
     private DispatcherTimer? _ticker;
     private DispatcherTimer? _trayTimer;
+    private DispatcherTimer? _videoTimer;
     private NativeMenuItem? _trayItem;
     private DateTime _trayStarted = DateTime.MinValue;
     private bool _active;
     private bool _reported;
     private bool _notificationLogged;
+    private bool _videoAutoOn;
+    private string _videoAutoMode = "";
+    private bool _videoSuppressed;
+    private int _soundStreak;
 
     /// <summary>开关状态变化时触发，设置页用它刷新界面。</summary>
     public event EventHandler? StateChanged;
@@ -84,6 +89,10 @@ public sealed class TidyModeService : IHostedService
                 _trayTimer.Tick += (_, _) => TryAddTrayItem();
                 _trayTimer.Start();
 
+                _videoTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
+                _videoTimer.Tick += (_, _) => VideoTick();
+                _videoTimer.Start();
+
                 if (_settings.Enabled)
                 {
                     _active = true;
@@ -107,50 +116,51 @@ public sealed class TidyModeService : IHostedService
     {
         _ticker?.Stop();
         _trayTimer?.Stop();
+        _videoTimer?.Stop();
         return Task.CompletedTask;
     }
 
     /// <summary>打开整洁模式。</summary>
-    public bool Enable(out string message)
-    {
-        message = "";
-        try
-        {
-            _settings.Enabled = true;
-            _settings.Save();
-            _active = true;
-            ApplyNotificationState();
-
-            var kept = ApplyNow();
-            message = kept < 0
-                ? "已打开整洁模式，主界面出来后就只剩勾选的组件。"
-                : $"已打开整洁模式，岛上留下 {kept} 个组件。";
-            PluginLog.Write(message);
-            SyncTrayCheck();
-            RaiseState();
-            return true;
-        }
-        catch (Exception ex)
-        {
-            message = "打开整洁模式失败：" + ex.Message;
-            PluginLog.Write(message);
-            return false;
-        }
-    }
+    public bool Enable(out string message) => SetTidy(true, false, out message);
 
     /// <summary>关掉整洁模式，岛上的组件全部放回来。</summary>
-    public bool Disable(out string message)
+    public bool Disable(out string message) => SetTidy(false, false, out message);
+
+    private bool SetTidy(bool enable, bool byVideo, out string message)
     {
         message = "";
         try
         {
-            _settings.Enabled = false;
-            _settings.Save();
-            _active = false;
-            ApplyNotificationState();
-            Restore();
+            if (!byVideo)
+            {
+                // 用户自己动过开关，就别再替他"自动"改回去了；这一场全屏也不再自动插手
+                _videoAutoOn = false;
+                _videoAutoMode = "";
+                _videoSuppressed = true;
+            }
 
-            message = "已关掉整洁模式，岛上的组件都回来了。";
+            _settings.Enabled = enable;
+            _settings.Save();
+
+            if (enable)
+            {
+                _active = true;
+                ApplyNotificationState();
+
+                var kept = ApplyNow();
+                message = kept < 0
+                    ? "已打开整洁模式，主界面出来后就只剩勾选的组件。"
+                    : $"已打开整洁模式，岛上留下 {kept} 个组件。";
+            }
+            else
+            {
+                _active = false;
+                ApplyNotificationState();
+                Restore();
+
+                message = "已关掉整洁模式，岛上的组件都回来了。";
+            }
+
             PluginLog.Write(message);
             SyncTrayCheck();
             RaiseState();
@@ -158,7 +168,7 @@ public sealed class TidyModeService : IHostedService
         }
         catch (Exception ex)
         {
-            message = "关掉整洁模式失败：" + ex.Message;
+            message = (enable ? "打开整洁模式失败：" : "关掉整洁模式失败：") + ex.Message;
             PluginLog.Write(message);
             return false;
         }
@@ -308,15 +318,25 @@ public sealed class TidyModeService : IHostedService
     {
         var kept = _active ? CountKeptVisuals() : -1;
         var target = EffectiveKeepIds().Count;
-        if (_active)
+        var voice = _settings.SilenceNotifications ? "，提醒已静音" : "，提醒照常";
+        var video = !_settings.VideoAutoEnabled
+            ? "，看视频时不动"
+            : _settings.VideoAction == VideoAutoAction.Tidy
+                ? "，看视频时自动整洁"
+                : "，看视频时自动隐藏";
+        if (_videoAutoOn)
         {
-            var voice = _settings.SilenceNotifications ? "，提醒已静音" : "，提醒照常";
-            return kept >= 0
-                ? $"整洁模式已开启，岛上现在 {kept} 个组件（保留清单 {target} 项）{voice}。"
-                : $"整洁模式已开启，主界面出来后会只剩勾选的组件（保留清单 {target} 项）{voice}。";
+            video += "（现在正因全屏让开）";
         }
 
-        return "整洁模式已关闭，岛上的组件都在。";
+        if (_active)
+        {
+            return kept >= 0
+                ? $"整洁模式已开启，岛上现在 {kept} 个组件（保留清单 {target} 项）{voice}{video}。"
+                : $"整洁模式已开启，主界面出来后会只剩勾选的组件（保留清单 {target} 项）{voice}{video}。";
+        }
+
+        return "整洁模式已关闭，岛上的组件都在" + video + "。";
     }
 
     /// <summary>整洁模式下是否连提醒一起静音。</summary>
@@ -364,6 +384,202 @@ public sealed class TidyModeService : IHostedService
                 ? $"已还原提醒开关（{(_settings.NotificationRestoreTo ? "开" : "关")}）。"
                 : "还原提醒开关失败，需要手动去设置里打开提醒。");
         }
+    }
+
+    /// <summary>看视频时是否自动让开。</summary>
+    public bool VideoAutoEnabled
+    {
+        get => _settings.VideoAutoEnabled;
+        set
+        {
+            _settings.VideoAutoEnabled = value;
+            _settings.Save();
+            if (!value)
+            {
+                EndVideoAuto("已关掉「看视频时自动让开」");
+            }
+
+            RaiseState();
+        }
+    }
+
+    /// <summary>看视频时怎么让开：整洁模式还是整块隐藏。</summary>
+    public VideoAutoAction VideoAction
+    {
+        get => _settings.VideoAction;
+        set
+        {
+            if (_settings.VideoAction == value)
+            {
+                return;
+            }
+
+            _settings.VideoAction = value;
+            _settings.Save();
+            EndVideoAuto("让开方式改了，先恢复原样");
+            RaiseState();
+        }
+    }
+
+    /// <summary>什么情况算"在放视频"。</summary>
+    public VideoTrigger VideoTrigger
+    {
+        get => _settings.VideoTrigger;
+        set
+        {
+            if (_settings.VideoTrigger == value)
+            {
+                return;
+            }
+
+            _settings.VideoTrigger = value;
+            _settings.Save();
+            EndVideoAuto("触发条件改了，先恢复原样");
+            RaiseState();
+        }
+    }
+
+    public bool IsVideoAutoOn => _videoAutoOn;
+
+    /// <summary>每秒看一眼前台是不是全屏、或者有没有程序在出声，是就让开、不是就回来。</summary>
+    private void VideoTick()
+    {
+        try
+        {
+            if (!_settings.VideoAutoEnabled)
+            {
+                EndVideoAuto("看视频时自动让开已关闭");
+                return;
+            }
+
+            var fullscreen = FullscreenWatcher.IsForegroundFullscreen(out var windowTitle);
+            var sound = AudioSessionWatcher.IsAnyActiveSession(out var appName);
+
+            // 提示音之类的一两下不算，连续两秒才算在放东西
+            _soundStreak = sound ? _soundStreak + 1 : 0;
+            var playing = _soundStreak >= 2;
+
+            var trigger = _settings.VideoTrigger switch
+            {
+                VideoTrigger.Fullscreen => fullscreen,
+                VideoTrigger.Sound => playing,
+                _ => fullscreen || playing
+            };
+
+            if (!trigger)
+            {
+                _videoSuppressed = false;
+                _soundStreak = 0;
+                EndVideoAuto("不再有全屏也没有声音了，主界面回来了");
+                return;
+            }
+
+            if (_videoSuppressed)
+            {
+                // 你刚刚自己关掉了，这一场就不再动它了
+                return;
+            }
+
+            var reason = fullscreen
+                ? $"全屏窗口：{(string.IsNullOrWhiteSpace(windowTitle) ? "未命名窗口" : windowTitle)}"
+                : $"正在出声：{(string.IsNullOrWhiteSpace(appName) ? "未知程序" : appName)}";
+            StartVideoAuto(reason);
+        }
+        catch (Exception ex)
+        {
+            PluginLog.Write("看视频检测失败：" + ex.Message);
+            _videoTimer?.Stop();
+        }
+    }
+
+    private void StartVideoAuto(string reason)
+    {
+        if (_videoAutoOn)
+        {
+            return;
+        }
+
+        if (_settings.VideoAction == VideoAutoAction.HideWindow)
+        {
+            var window = GetMainWindow();
+            if (window == null)
+            {
+                return;
+            }
+
+            if (!window.IsVisible)
+            {
+                _videoAutoOn = true;
+                _videoAutoMode = "already-hidden";
+                return;
+            }
+
+            window.Hide();
+            _videoAutoOn = true;
+            _videoAutoMode = "hide";
+            PluginLog.Write($"检测到在放视频（{reason}），已隐藏整个主界面。");
+            RaiseState();
+            return;
+        }
+
+        if (_active)
+        {
+            // 本来就开着整洁模式，不用再动，也不接管
+            _videoAutoOn = true;
+            _videoAutoMode = "already-tidy";
+            return;
+        }
+
+        if (SetTidy(true, true, out var message))
+        {
+            _videoAutoOn = true;
+            _videoAutoMode = "tidy";
+            PluginLog.Write($"检测到在放视频（{reason}），已自动打开整洁模式。");
+        }
+        else
+        {
+            PluginLog.Write("看视频时自动打开整洁模式失败：" + message);
+        }
+    }
+
+    private void EndVideoAuto(string reason)
+    {
+        if (!_videoAutoOn)
+        {
+            return;
+        }
+
+        var mode = _videoAutoMode;
+        _videoAutoOn = false;
+        _videoAutoMode = "";
+
+        switch (mode)
+        {
+            case "tidy":
+                SetTidy(false, true, out _);
+                PluginLog.Write(reason + "，已收起整洁模式。");
+                break;
+            case "hide":
+                try
+                {
+                    GetMainWindow()?.Show();
+                    PluginLog.Write(reason + "，主界面已回来。");
+                }
+                catch (Exception ex)
+                {
+                    PluginLog.Write("恢复主界面失败：" + ex.Message);
+                }
+
+                break;
+            case "already-tidy":
+                PluginLog.Write(reason + "，整洁模式本来就是你开着的，保持不动。");
+                break;
+            case "already-hidden":
+                PluginLog.Write(reason + "，主界面本来就是隐藏状态，保持不动。");
+                break;
+        }
+
+        RaiseState();
     }
 
     private void Tick()
@@ -711,3 +927,4 @@ public sealed class TidyModeService : IHostedService
 
 /// <summary>主界面上的一个组件，供设置页勾选。</summary>
 public sealed record TidyComponent(string Id, string Name, int LineNumber, bool IsContainer);
+
