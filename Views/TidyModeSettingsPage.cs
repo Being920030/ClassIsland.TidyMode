@@ -6,6 +6,7 @@ using Avalonia.Media;
 using ClassIsland.Core.Abstractions.Controls;
 using ClassIsland.Core.Attributes;
 using ClassIsland.Core.Enums.SettingsWindow;
+using ClassIsland.TidyMode.Models;
 using ClassIsland.TidyMode.Services;
 
 namespace ClassIsland.TidyMode.Views;
@@ -38,6 +39,9 @@ public class TidyModeSettingsPage : SettingsPageBase
     private readonly ToggleSwitch _enableToggle;
     private readonly ToggleSwitch _trayToggle;
     private readonly ToggleSwitch _silenceToggle;
+    private readonly ToggleSwitch _videoToggle;
+    private readonly ComboBox _videoTriggerBox;
+    private readonly ComboBox _videoActionBox;
 
     private bool _loading;
     private TidyModeService? _service;
@@ -134,6 +138,77 @@ public class TidyModeSettingsPage : SettingsPageBase
 
         root.Children.Add(_status);
 
+        root.Children.Add(SectionTitle("看视频时"));
+
+        _videoToggle = new ToggleSwitch
+        {
+            IsChecked = _service?.VideoAutoEnabled ?? true,
+            OnContent = null,
+            OffContent = null,
+            VerticalAlignment = VerticalAlignment.Center,
+            MinWidth = 0
+        };
+        _videoToggle.IsCheckedChanged += (_, _) =>
+        {
+            if (_loading || _service == null)
+            {
+                return;
+            }
+
+            _service.VideoAutoEnabled = _videoToggle.IsChecked == true;
+            _status.Text = _service.StatusText();
+        };
+
+        root.Children.Add(Row("全屏看视频时自动让开",
+            "前台有窗口铺满整个屏幕时自动让开，退出全屏就回来。全屏视频、全屏网页播放器、全屏课件都算；判定只看窗口有没有盖满屏幕，不去读你在看什么。",
+            _videoToggle));
+
+        _videoTriggerBox = new ComboBox
+        {
+            ItemsSource = new[] { "只看全屏窗口", "只要有程序在出声", "全屏或有声音" },
+            SelectedIndex = (int)(_service?.VideoTrigger ?? VideoTrigger.FullscreenOrSound),
+            MinWidth = 150,
+            VerticalAlignment = VerticalAlignment.Center
+        };
+        _videoTriggerBox.SelectionChanged += (_, _) =>
+        {
+            if (_loading || _service == null)
+            {
+                return;
+            }
+
+            _service.VideoTrigger = (VideoTrigger)Math.Clamp(_videoTriggerBox.SelectedIndex, 0, 2);
+            _status.Text = _service.StatusText();
+        };
+
+        root.Children.Add(Row("什么情况算在放视频",
+            "只看全屏窗口：最稳、零误报。只要有程序在出声：窗口化播放也能认出来，按 Windows 音频会话加扬声器电平判定，纯听歌软件和系统提示音都不算。全屏或有声音：两者任一就触发。",
+            _videoTriggerBox));
+
+        _videoActionBox = new ComboBox
+        {
+            ItemsSource = new[] { "打开整洁模式", "隐藏整个主界面" },
+            SelectedIndex = _service?.VideoAction == VideoAutoAction.HideWindow ? 1 : 0,
+            MinWidth = 150,
+            VerticalAlignment = VerticalAlignment.Center
+        };
+        _videoActionBox.SelectionChanged += (_, _) =>
+        {
+            if (_loading || _service == null)
+            {
+                return;
+            }
+
+            _service.VideoAction = _videoActionBox.SelectedIndex == 1
+                ? VideoAutoAction.HideWindow
+                : VideoAutoAction.Tidy;
+            _status.Text = _service.StatusText();
+        };
+
+        root.Children.Add(Row("让开的方式",
+            "打开整洁模式：岛上只留日期、时间、课程表，提醒按上面的静音设置走。隐藏整个主界面：一个组件都不留，全屏结束再原样出现。",
+            _videoActionBox));
+
         root.Children.Add(SectionTitle("岛上保留"));
 
         root.Children.Add(_listHint);
@@ -229,6 +304,9 @@ public class TidyModeSettingsPage : SettingsPageBase
             _enableToggle.IsChecked = _service.IsTidyActive;
             _trayToggle.IsChecked = _service.TrayMenuItem;
             _silenceToggle.IsChecked = _service.SilenceNotifications;
+            _videoToggle.IsChecked = _service.VideoAutoEnabled;
+            _videoTriggerBox.SelectedIndex = (int)_service.VideoTrigger;
+            _videoActionBox.SelectedIndex = _service.VideoAction == VideoAutoAction.HideWindow ? 1 : 0;
         }
 
         _status.Text = _service?.StatusText() ?? "插件还没启动完，稍等再试。";
